@@ -28,6 +28,9 @@ use Plugins\LoanCustomers\Domain\UgandanPhone;
  */
 final class CustomerRepository
 {
+    /** The business keeps its clock in Kampala; "today" and "this month" are its days. */
+    private const string BUSINESS_ZONE = 'Africa/Kampala';
+
     /** Legacy shard 0 — ids below this are the ones a web-created row may take. */
     /**
      * THE SERVER'S OWN ID WINDOW.
@@ -92,8 +95,9 @@ final class CustomerRepository
 
             $rows = $this->db->query(
                 sprintf(
-                    'SELECT * FROM customers WHERE %s ORDER BY full_name ASC, id ASC%s',
+                    'SELECT * FROM customers WHERE %s ORDER BY %s%s',
                     $where,
+                    $search->sort->orderBy(),
                     SqlDialect::of($this->db)->page($search->perPage, $search->offset()),
                 ),
                 $params,
@@ -106,6 +110,32 @@ final class CustomerRepository
             'items' => array_map(fn(array $row): Customer => $this->hydrate($row), $rows),
             'total' => (int) ($count['n'] ?? 0),
         ];
+    }
+
+    /**
+     * The distinct districts the live book actually has customers in, A-Z.
+     *
+     * This is v1's `districts()` — the FILTER list on the customers screen —
+     * which it derives from existing customers rather than from the
+     * administrative tree. Archived customers are not counted, as in v1 (it
+     * reads `store.customers`, which archiving removes them from).
+     *
+     * @return list<string>
+     */
+    public function districtsInUse(): array
+    {
+        try {
+            $rows = $this->db->query(
+                'SELECT DISTINCT district FROM customers '
+                . 'WHERE deleted_at IS NULL AND archived_at IS NULL AND district IS NOT NULL AND district <> :empty '
+                . 'ORDER BY district ASC',
+                ['empty' => ''],
+            );
+        } catch (\Throwable $e) {
+            throw $this->failed('list the districts of', $e);
+        }
+
+        return array_values(array_map(static fn(array $r): string => (string) $r['district'], $rows));
     }
 
     /**
@@ -201,9 +231,38 @@ final class CustomerRepository
             $params['officer_id']     = $search->fieldOfficerId;
         }
 
+        // Archived customers are out of the live book unless asked for. v1's
+        // list never shows them; the console asks with archived=only|include.
+        if ($search->archived === CustomerSearch::ARCHIVED_EXCLUDE) {
+            $where[] = 'archived_at IS NULL';
+        } elseif ($search->archived === CustomerSearch::ARCHIVED_ONLY) {
+            $where[] = 'archived_at IS NOT NULL';
+        }
+
         if ($search->status !== null) {
             $where[]          = 'status = :status';
             $params['status'] = $search->status->value;
+        }
+
+        // v1's loanStatus reads the customer's OPEN loan: active or late, and not
+        // deleted. Written as EXISTS so a customer with two loans is listed once.
+        // No placeholder here, so nothing about the statement depends on a driver.
+        if ($search->loanStatus === CustomerSearch::LOAN_ACTIVE) {
+            $where[] = "EXISTS (SELECT 1 FROM loans l WHERE l.customer_id = customers.id"
+                . " AND l.status = 'active' AND l.deleted_at IS NULL)";
+        } elseif ($search->loanStatus === CustomerSearch::LOAN_LATE) {
+            $where[] = "EXISTS (SELECT 1 FROM loans l WHERE l.customer_id = customers.id"
+                . " AND l.status = 'late' AND l.deleted_at IS NULL)";
+        } elseif ($search->loanStatus === CustomerSearch::LOAN_NONE) {
+            $where[] = "NOT EXISTS (SELECT 1 FROM loans l WHERE l.customer_id = customers.id"
+                . " AND l.status IN ('active', 'late') AND l.deleted_at IS NULL)";
+        }
+
+        // District is the column the address is filed under. Both sides are
+        // lower-cased in PHP and in SQL, so the match does not depend on collation.
+        if ($search->district !== null) {
+            $where[]             = 'LOWER(district) = :district';
+            $params['district']  = mb_strtolower($search->district);
         }
 
         if ($search->term !== null) {
@@ -233,7 +292,65 @@ final class CustomerRepository
             $where[] = '(' . implode(' OR ', $clauses) . ')';
         }
 
+        // Registration date. The range is in Kampala days, so each bound is
+        // converted to the UTC instant the business day begins at; `to` is
+        // inclusive, which makes its upper bound the start of the NEXT day.
+        if ($search->createdFrom !== null) {
+            $where[]                = 'created_at >= :created_from';
+            $params['created_from'] = $this->businessDayStartUtc($search->createdFrom);
+        }
+        if ($search->createdTo !== null) {
+            $where[]              = 'created_at < :created_to';
+            $params['created_to'] = $this->businessDayStartUtc($search->createdTo, 1);
+        }
+
         return [implode(' AND ', $where), $params];
+    }
+
+    /**
+     * The headline counts for the live book, in one statement.
+     *
+     * Live is `archived_at IS NULL` AND `deleted_at IS NULL` — the same set the
+     * default list shows. Each named placeholder appears once, and the CASE
+     * expressions are the same on every driver.
+     *
+     * @return array{total: int, new_this_month: int, registered_today: int}
+     */
+    public function stats(\DateTimeImmutable $now): array
+    {
+        $local      = $now->setTimezone(new \DateTimeZone(self::BUSINESS_ZONE));
+        $monthStart = $this->businessDayStartUtc($local->format('Y-m-01'));
+        $dayStart   = $this->businessDayStartUtc($local->format('Y-m-d'));
+        $dayEnd     = $this->businessDayStartUtc($local->format('Y-m-d'), 1);
+
+        try {
+            $row = $this->db->queryOne(
+                'SELECT COUNT(*) AS total,'
+                . ' SUM(CASE WHEN created_at >= :month_start THEN 1 ELSE 0 END) AS this_month,'
+                . ' SUM(CASE WHEN created_at >= :day_start AND created_at < :day_end THEN 1 ELSE 0 END) AS today'
+                . ' FROM customers WHERE deleted_at IS NULL AND archived_at IS NULL',
+                ['month_start' => $monthStart, 'day_start' => $dayStart, 'day_end' => $dayEnd],
+            );
+        } catch (\Throwable $e) {
+            throw $this->failed('count', $e);
+        }
+
+        return [
+            'total'             => (int) ($row['total'] ?? 0),
+            'new_this_month'    => (int) ($row['this_month'] ?? 0),
+            'registered_today'  => (int) ($row['today'] ?? 0),
+        ];
+    }
+
+    /**
+     * The UTC wall-clock string at which a Kampala day (plus $addDays) begins,
+     * in the format the created_at column is stored in.
+     */
+    private function businessDayStartUtc(string $day, int $addDays = 0): string
+    {
+        $start = new \DateTimeImmutable($day . ' 00:00:00', new \DateTimeZone(self::BUSINESS_ZONE));
+
+        return $start->modify($addDays . ' days')->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     }
 
     /** Escape LIKE wildcards with '!' so user input is matched literally. */
@@ -318,6 +435,10 @@ final class CustomerRepository
             deletedAt: $this->nullableText($row['deleted_at'] ?? null) === null
                 ? null
                 : new \DateTimeImmutable((string) $row['deleted_at'], $utc),
+            archivedAt: $this->nullableText($row['archived_at'] ?? null) === null
+                ? null
+                : new \DateTimeImmutable((string) $row['archived_at'], $utc),
+            archivedBy: $this->nullableText($row['archived_by'] ?? null),
         );
     }
 
@@ -403,6 +524,8 @@ final class CustomerRepository
             'rev'              => $customer->rev(),
             'updated_at'       => $this->format($customer->updatedAt()),
             'deleted_at'       => $customer->deletedAt() === null ? null : $this->format($customer->deletedAt()),
+            'archived_at'      => $customer->archivedAt() === null ? null : $this->format($customer->archivedAt()),
+            'archived_by'      => $customer->archivedBy(),
         ];
     }
 

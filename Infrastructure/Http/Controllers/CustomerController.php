@@ -25,6 +25,11 @@ final class CustomerController
         return Response::json($this->customers->list(CustomerSearch::fromQuery($request->queryAll())));
     }
 
+    public function stats(Request $request): Response
+    {
+        return Response::json($this->customers->stats());
+    }
+
     public function show(Request $request, string $id): Response
     {
         return Response::json($this->customers->find((int) $id));
@@ -45,5 +50,33 @@ final class CustomerController
         $this->customers->delete((int) $id);
 
         return Response::empty(204);
+    }
+
+    public function archive(Request $request, string $id): Response
+    {
+        return Response::json($this->customers->archive((int) $id));
+    }
+
+    public function figures(Request $request, string $id): Response
+    {
+        return Response::json($this->customers->figures((int) $id));
+    }
+
+    public function districts(Request $request): Response
+    {
+        return Response::json($this->customers->districts());
+    }
+
+    public function locations(Request $request): Response
+    {
+        return Response::json($this->customers->locations($this->text($request, 'district'), $this->text($request, 'subcounty'), $this->text($request, 'parish')));
+    }
+
+    /** A query value as text; an array (`district[]=x`) or absent key is null. */
+    private function text(Request $request, string $key): ?string
+    {
+        $v = $request->query($key);
+
+        return is_string($v) ? $v : null;
     }
 }

@@ -36,6 +36,8 @@ final class Customer
         private readonly \DateTimeImmutable $createdAt,
         private \DateTimeImmutable $updatedAt,
         private ?\DateTimeImmutable $deletedAt,
+        private ?\DateTimeImmutable $archivedAt = null,
+        private ?string $archivedBy = null,
     ) {
     }
 
@@ -54,8 +56,10 @@ final class Customer
         \DateTimeImmutable $createdAt,
         \DateTimeImmutable $updatedAt,
         ?\DateTimeImmutable $deletedAt,
+        ?\DateTimeImmutable $archivedAt = null,
+        ?string $archivedBy = null,
     ): self {
-        return new self($id, $profile, $preserved, $deviceId, $rev, $createdAt, $updatedAt, $deletedAt);
+        return new self($id, $profile, $preserved, $deviceId, $rev, $createdAt, $updatedAt, $deletedAt, $archivedAt, $archivedBy);
     }
 
     /**
@@ -85,6 +89,40 @@ final class Customer
 
         $this->deletedAt = $now;
         $this->updatedAt = $now;
+    }
+
+    /**
+     * Take the customer out of the live book, keeping the record.
+     *
+     * Archiving is not deleting: the row stays readable by id (their loans and
+     * receipts still name them), it is merely hidden from the default list.
+     * Whether they MAY be archived — no open loan — is the service's rule,
+     * because it needs the loans table; this method only records the fact.
+     *
+     * @throws \DomainException when the customer has been deleted
+     */
+    public function archive(?string $by, \DateTimeImmutable $now): void
+    {
+        $this->guardLive();
+
+        $this->archivedAt = $now;
+        $this->archivedBy = $by;
+        $this->updatedAt  = $now;
+    }
+
+    public function isArchived(): bool
+    {
+        return $this->archivedAt !== null;
+    }
+
+    public function archivedAt(): ?\DateTimeImmutable
+    {
+        return $this->archivedAt;
+    }
+
+    public function archivedBy(): ?string
+    {
+        return $this->archivedBy;
     }
 
     public function stampRev(int $rev): void

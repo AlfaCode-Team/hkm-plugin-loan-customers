@@ -1,6 +1,6 @@
 {
     "name": "loan-customers",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "kernel": "^1.21.0",
     "solves": "customers.management",
     "type": "module",
@@ -16,6 +16,24 @@
         "auth"
     ],
     "routes": [
+        {
+            "method": "GET",
+            "path": "/districts",
+            "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@districts",
+            "name": "customers.districts"
+        },
+        {
+            "method": "GET",
+            "path": "/locations",
+            "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@locations",
+            "name": "customers.locations"
+        },
+        {
+            "method": "GET",
+            "path": "/stats",
+            "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@stats",
+            "name": "customers.stats"
+        },
         {
             "method": "GET",
             "path": "",
@@ -51,6 +69,18 @@
             "path": "/{id:num}",
             "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@destroy",
             "name": "customers.destroy"
+        },
+        {
+            "method": "GET",
+            "path": "/{id:num}/figures",
+            "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@figures",
+            "name": "customers.figures"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/archive",
+            "handler": "Plugins\\LoanCustomers\\Infrastructure\\Http\\Controllers\\CustomerController@archive",
+            "name": "customers.archive"
         }
     ],
     "emits": [

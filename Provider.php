@@ -12,9 +12,12 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Cli\CliPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Http\HttpPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Pipelines\Worker\WorkerPipeline;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
+use AlfacodeTeam\PhpServicePlatform\Kernel\Security\Identity;
 use Plugins\LoanCustomers\API\Contracts\CustomerServiceContract;
 use Plugins\LoanCustomers\Application\Services\CustomerService;
 use Plugins\LoanCustomers\Infrastructure\Http\Controllers\CustomerController;
+use Plugins\LoanCustomers\Infrastructure\Data\LocationDirectory;
+use Plugins\LoanCustomers\Infrastructure\Persistence\CustomerFiguresRepository;
 use Plugins\LoanCustomers\Infrastructure\Persistence\CustomerRepository;
 use Plugins\LoanSync\API\Contracts\SyncRevisionContract;
 
@@ -50,6 +53,16 @@ final class Provider implements ModuleContract
             static fn($c): CustomerRepository => new CustomerRepository($c->make(DatabasePort::class)),
         );
 
+        $container->bindInternal(
+            CustomerFiguresRepository::class,
+            static fn($c): CustomerFiguresRepository => new CustomerFiguresRepository($c->make(DatabasePort::class)),
+        );
+
+        $container->bindInternal(
+            LocationDirectory::class,
+            static fn($c): LocationDirectory => new LocationDirectory(__DIR__ . '/resources/data/uganda-locations.json'),
+        );
+
         $container->bind(
             CustomerServiceContract::class,
             static fn($c): CustomerService => new CustomerService(
@@ -57,6 +70,9 @@ final class Provider implements ModuleContract
                 revisions:   $c->make(SyncRevisionContract::class),
                 transaction: $c->make(TransactionManager::class),
                 events:      $c->make(EventBus::class),
+                figures:     $c->make(CustomerFiguresRepository::class),
+                locations:   $c->make(LocationDirectory::class),
+                identity:    $c->make(Identity::class),
             ),
         );
 

@@ -95,7 +95,7 @@ if ($missing !== []) {
 
 // Optional siblings. Absent, the suite still runs and says what it could not
 // cover — see TestDatabase::available().
-foreach ([] as $folder) {
+foreach (['LoanLoans', 'LoanRepayments'] as $folder) {
     $dir = $locate($folder);
 
     if ($dir !== null) {
